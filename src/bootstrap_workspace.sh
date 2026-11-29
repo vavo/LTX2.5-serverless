@@ -113,6 +113,13 @@ acquire_bootstrap_lock() {
             lock_ts="$(cat "${lock_dir}/timestamp" 2>/dev/null || printf '0')"
         fi
 
+        # A lock directory with no readable timestamp (holder killed between mkdir and the
+        # first timestamp write, or a leftover from an earlier start) used to be treated as
+        # fresh forever. Fall back to the directory's own modification time so it ages out.
+        if ! [ "${lock_ts}" -gt 0 ] 2>/dev/null; then
+            lock_ts="$(stat -c %Y "${lock_dir}" 2>/dev/null || printf '0')"
+        fi
+
         if [ "${lock_ts}" -gt 0 ] && [ $((now_ts - lock_ts)) -ge "${stale_seconds}" ]; then
             bootstrap_log "Removing stale bootstrap lock at ${lock_dir}"
             rm -rf "${lock_dir}" 2>/dev/null || true

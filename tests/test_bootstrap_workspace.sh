@@ -202,4 +202,39 @@ STALE_WAIT_ELAPSED=$(( $(date +%s) - STALE_WAIT_START ))
     exit 1
 }
 
+# An empty lock directory (no timestamp file) must age out using the directory's own mtime.
+mkdir -p "${LOCK_DIR}"
+touch -d "10 minutes ago" "${LOCK_DIR}"
+EMPTY_WAIT_START=$(date +%s)
+(
+    export BOOTSTRAP_LOCK_TIMEOUT_SECONDS=10
+    export BOOTSTRAP_LOCK_POLL_SECONDS=1
+    export BOOTSTRAP_LOCK_STALE_SECONDS=120
+    source "${SCRIPT_TO_TEST}"
+    acquire_bootstrap_lock "${LOCK_DIR}"
+    release_bootstrap_lock "${LOCK_DIR}"
+)
+EMPTY_WAIT_ELAPSED=$(( $(date +%s) - EMPTY_WAIT_START ))
+
+[ "${EMPTY_WAIT_ELAPSED}" -lt 5 ] || {
+    echo "Expected an old empty bootstrap lock to be cleared promptly"
+    exit 1
+}
+
+# A freshly created empty lock must NOT be stolen (holder may be about to write its timestamp).
+mkdir -p "${LOCK_DIR}"
+FRESH_RC=0
+(
+    export BOOTSTRAP_LOCK_TIMEOUT_SECONDS=3
+    export BOOTSTRAP_LOCK_POLL_SECONDS=1
+    export BOOTSTRAP_LOCK_STALE_SECONDS=120
+    source "${SCRIPT_TO_TEST}"
+    acquire_bootstrap_lock "${LOCK_DIR}"
+) || FRESH_RC=$?
+[ "${FRESH_RC}" -ne 0 ] || {
+    echo "Expected a fresh empty bootstrap lock to be respected"
+    exit 1
+}
+rmdir "${LOCK_DIR}" 2>/dev/null || true
+
 echo "✅ bootstrap_workspace persistence and fallback behavior verified"
