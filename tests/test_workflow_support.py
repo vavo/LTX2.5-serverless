@@ -8,12 +8,21 @@ from workflow_support import (
     build_workflow_cache_key,
     collect_output_entries,
     decode_base64_data,
+    fetch_image_url,
     safe_input_path,
     write_input_images,
 )
 
 
 class TestWorkflowSupport(unittest.TestCase):
+    def test_fetch_image_url_rejects_http_and_unlisted_hosts(self) -> None:
+        with self.assertRaises(ValueError):
+            fetch_image_url("http://raw.githubusercontent.com/a/b/c.png")
+        with self.assertRaises(ValueError):
+            fetch_image_url("https://example.com/c.png")
+        with self.assertRaises(ValueError):
+            fetch_image_url("https://169.254.169.254/latest/meta-data")
+
     def test_decode_base64_data_supports_data_urls(self) -> None:
         result = decode_base64_data("data:image/png;base64,dGVzdA==")
         self.assertEqual(result, b"test")

@@ -6,6 +6,10 @@ import copy
 import hashlib
 import json
 import mimetypes
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +42,52 @@ def decode_base64_data(data: str) -> bytes:
         raise ValueError("Invalid base64 image payload.") from exc
 
 
+MAX_IMAGE_URL_BYTES = 20 * 1024 * 1024
+IMAGE_URL_TIMEOUT_SECONDS = 20
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def allowed_image_hosts() -> set[str]:
+    raw = os.environ.get("IMAGE_URL_HOSTS", "raw.githubusercontent.com")
+    return {host.strip().lower() for host in raw.split(",") if host.strip()}
+
+
+def fetch_image_url(url: str) -> bytes:
+    """Download an image from an https URL whose host is on the allowlist.
+
+    Hosts come from the IMAGE_URL_HOSTS env var (comma separated, default
+    raw.githubusercontent.com). Redirects are refused so an allowed host
+    cannot bounce the worker to somewhere else.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("Image URLs must use https.")
+    if parsed.hostname.lower() not in allowed_image_hosts():
+        raise ValueError(f"Image host not allowed: {parsed.hostname}")
+
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(url, timeout=IMAGE_URL_TIMEOUT_SECONDS) as response:
+            data = response.read(MAX_IMAGE_URL_BYTES + 1)
+    except (urllib.error.URLError, OSError) as exc:
+        raise ValueError(f"Could not download image: {exc}") from exc
+    if len(data) > MAX_IMAGE_URL_BYTES:
+        raise ValueError("Image URL is larger than 20 MB.")
+    if not data:
+        raise ValueError("Image URL returned no data.")
+    return data
+
+
+def load_image_bytes(data: str) -> bytes:
+    if data.startswith(("http://", "https://")):
+        return fetch_image_url(data)
+    return decode_base64_data(data)
+
+
 def safe_input_path(base_dir: str, image_name: str) -> Path:
     relative_path = Path(image_name)
     if relative_path.is_absolute() or ".." in relative_path.parts:
@@ -68,7 +118,7 @@ def write_input_images(
 
         target = safe_input_path(base_dir, name)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(decode_base64_data(data))
+        target.write_bytes(load_image_bytes(data))
         written_files.append(str(target))
 
     return written_files
